@@ -269,7 +269,7 @@ class CarState(CarStateBase):
       ret.exState.navSpeedLimit = cp.vl["Navi_HU"]["SpeedLim_Nav_Clu"]
 
     if self.CP.openpilotLongitudinalControl and CruiseStateManager.instance().cruise_state_control:
-      available = ret.cruiseState.available if self.CP.sccBus == 2 else -1
+      available = ret.cruiseState.available if self.CP.sccBus == 2 else -0
       CruiseStateManager.instance().update(ret, self.main_buttons, self.cruise_buttons, BUTTONS_DICT, available)
 
     return ret
@@ -413,10 +413,34 @@ class CarState(CarStateBase):
     }
 
   def get_can_parsers(self, CP):
+    # CAN FD 차량이면 위에 있는 get_can_parsers_canfd 사용 (건드리지 말기)
     if CP.flags & HyundaiFlags.CANFD:
-      return self.get_can_parsers_canfd(CP)
+        return self.get_can_parsers_canfd(CP)
 
+    # 여기서부터 일반(Non-CANFD) 차량용 체크 메시지 설정
+    msgs = []
+
+    # ① 가속 페달 쪽 메시지
+    if CP.flags & (HyundaiFlags.HYBRID | HyundaiFlags.EV):
+        # 하이브리드/EV는 E_EMS11 사용
+        msgs.append(("E_EMS11", 50))
+    elif CP.flags & HyundaiFlags.FCEV:
+        # 넥쏘(FCEV)는 FCEV_ACCELERATOR 사용
+        msgs.append(("FCEV_ACCELERATOR", 100))
+    else:
+        # 일반 차량
+        msgs += [("EMS12", 100)]
+
+    # ② 기어(Gear) 쪽 메시지
+    if CP.flags & (HyundaiFlags.HYBRID | HyundaiFlags.EV):
+        msgs.append(("ELECT_GEAR", 20))
+    elif CP.flags & HyundaiFlags.FCEV:
+        # 넥쏘(FCEV)는 EMS20에서 HYDROGEN_GEAR_SHIFTER 읽음
+        msgs.append(("EMS20", 100))
+    # CLUSTER_GEARS / TCU_GEARS 는 DBC 기본 체크만 써도 돼서 따로 안 넣어도 됨
+
+    # 실제 CAN 파서 생성
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 0),
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
+        Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, 0),
+        Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
     }
